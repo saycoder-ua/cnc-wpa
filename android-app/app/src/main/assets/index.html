@@ -1,0 +1,866 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#0d0d0d">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="CNC Plus WPA">
+<title>CNC Мониторинг Pro — ЧПУ & Табель</title>
+
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700;800&family=Unbounded:wght@400;700;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div class="app" id="app">
+
+  <!-- ── Шапка ─────────────────────────────────────────────── -->
+  <div class="app-header">
+    <!-- Пользователь: только иконки (имя и роль — во всплывающей подсказке) -->
+    <div id="current-user-badge" class="current-user-badge"></div>
+    <div class="header-date-widget" onclick="switchMainView('calendar')" title="Открыть Табель смен">
+      <div class="header-date-num" id="hdr-date-num">--</div>
+      <div class="header-date-dow" id="hdr-date-dow">--, ---</div>
+    </div>
+    <div class="app-header-title">
+      <h1>CNC Plus WPA</h1>
+      <p>Мониторинг ЧПУ · Табель Смен · Учёт Брака</p>
+      <div class="shift-row"><div class="shift-badge gap" id="shift-badge" role="status" aria-live="polite">Смена…</div><span id="srv-dot" class="srv-dot" role="img" aria-label="Связь с сервером"></span></div>
+    </div>
+  </div>
+
+  <!-- ── Навигация (рендерится из JS) ─────────────────────── -->
+  <div class="top-nav" id="top-nav">
+    <!-- Кнопки инжектируются через renderNavBar() -->
+  </div>
+
+  <!-- ── Табель: смены, календарь, учёт времени, ЗП, сотрудники ─────────── -->
+  <div class="card" id="calendar-card" style="display:none;border-left-color:var(--accent)">
+    <div class="card-header" style="cursor:default">
+      <span class="card-title">📅 Табель</span>
+    </div>
+    <div class="card-body" id="calendar-body">
+
+      <div class="tb-toolbar tb-noprint">
+        <select class="input" id="tb-month" onchange="tbChangePeriod()" aria-label="Месяц"></select>
+        <select class="input" id="tb-year"  onchange="tbChangePeriod()" aria-label="Год"></select>
+        <span class="tb-spacer"></span>
+        <button class="tb-btn" data-tb-edit onclick="tbOpenTemplates()">⚙️ Графики</button>
+        <button class="tb-btn" data-tb-edit onclick="tbApplySchedule()">↻ Автозаполнение</button>
+        <button class="tb-btn primary" data-tb-edit onclick="tbOpenEmployee()">＋ Сотрудник</button>
+        <button class="tb-btn" data-tb-users onclick="tbOpenAccess()">🔑 Доступ</button>
+        <button class="tb-btn" data-tb-export onclick="tbExportCsv()">⬇ CSV</button>
+        <button class="tb-btn" onclick="window.print()">🖨 Печать</button>
+      </div>
+
+      <div class="tb-kpis">
+        <div class="tb-kpi"><span>Норма месяца</span><b id="tb-kpi-norm">0 ч</b></div>
+        <div class="tb-kpi"><span>Факт часов</span><b id="tb-kpi-fact" class="ok">0 ч</b></div>
+        <div class="tb-kpi"><span>Переработки</span><b id="tb-kpi-over" class="warn">0 ч</b></div>
+        <div class="tb-kpi"><span>ФОТ (к выплате)</span><b id="tb-kpi-fund" class="pri">0 ₴</b></div>
+      </div>
+
+      <div class="tb-tabs tb-noprint" id="tb-tabs" role="tablist">
+        <button role="tab" data-view="shifts"   onclick="tbSwitchView('shifts')">1. Табель смен</button>
+        <button role="tab" data-view="calendar" onclick="tbSwitchView('calendar')">2. Календарь</button>
+        <button role="tab" data-view="time"     onclick="tbSwitchView('time')">3. Учёт времени</button>
+        <button role="tab" data-view="payroll"  onclick="tbSwitchView('payroll')">4. Начисление ЗП</button>
+      </div>
+
+      <!-- 1. Табель смен -->
+      <section class="tb-section" id="tb-view-shifts">
+        <div class="tb-filter tb-noprint">
+          <label class="field-label" for="tb-shift-filter" style="margin:0">Показать</label>
+          <select class="input" id="tb-shift-filter" onchange="tbRenderShifts()">
+            <option value="all">Все смены</option>
+            <option value="1">Смена 1</option><option value="2">Смена 2</option>
+            <option value="3">Смена 3</option><option value="4">Смена 4</option><option value="5">Смена 5 (Администрация)</option>
+          </select>
+          <span class="tb-legend">
+            <i class="tb-chip-s" data-c="Д">Д</i> день <i class="tb-chip-s" data-c="Н">Н</i> ночь <i class="tb-chip-s" data-c="В">В</i> выходной
+            <i class="tb-chip-s" data-c="О">О</i> отпуск <i class="tb-chip-s" data-c="Б">Б</i> больничный <i class="tb-chip-s" data-c="П">П</i> прогул
+          </span>
+        </div>
+        <div id="tb-notice"></div>
+        <div class="tb-scroll">
+          <table class="tb-grid" id="tb-grid">
+            <thead><tr id="tb-head-row"></tr></thead>
+            <tbody id="tb-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 2. Календарь -->
+      <section class="tb-section" id="tb-view-calendar" style="display:none">
+        <div class="tb-cal-top tb-noprint">
+          <label class="field-label" for="tb-cal-emp" style="margin:0">Сотрудник</label>
+          <select class="input" id="tb-cal-emp" onchange="tbCalEmpChange(this.value)"></select>
+        </div>
+        <div class="tb-cal-sum" id="tb-cal-sum"></div>
+        <div class="tb-cal-week" aria-hidden="true"><span>Пн</span><span>Вт</span><span>Ср</span><span>Чт</span><span>Пт</span><span class="wk">Сб</span><span class="wk">Вс</span></div>
+        <div class="tb-cal-grid" id="tb-cal-grid"></div>
+      </section>
+
+      <!-- 3. Учёт времени -->
+      <section class="tb-section" id="tb-view-time" style="display:none">
+        <div class="tb-scroll">
+          <table class="tb-table">
+            <thead><tr>
+              <th>Таб. №</th><th>ФИО / смена</th><th class="c">Норма (ч)</th><th class="c">Явки (дн)</th>
+              <th class="c ok">Факт (ч)</th><th class="c">Дневные</th><th class="c">Ночные</th><th class="c warn">Сверхур.</th>
+              <th class="c">Отпуск (дн)</th><th class="c">Больн. (дн)</th><th class="c">Вых / прогул</th>
+            </tr></thead>
+            <tbody id="tb-time-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 4. Начисление ЗП -->
+      <section class="tb-section" id="tb-view-payroll" style="display:none">
+        <div class="tb-cfg tb-noprint">
+          <label>Ночь + % <input class="tb-num" id="tb-cfg-night" type="number" min="0" max="100" onchange="tbUpdatePayrollCfg()"></label>
+          <label>Сверхурочные × <input class="tb-num" id="tb-cfg-ot" type="number" min="1" max="3" step="0.1" onchange="tbUpdatePayrollCfg()"></label>
+          <label>База часов <select class="tb-mini-select" id="tb-cfg-basis" onchange="tbUpdatePayrollCfg()"><option value="timesheet">Табель (по графику)</option><option value="machine">Станки (по журналу)</option></select></label>
+          <label>Налог % <input class="tb-num" id="tb-cfg-tax" type="number" min="0" max="50" step="0.5" onchange="tbUpdatePayrollCfg()"></label>
+        </div>
+        <div class="tb-scroll">
+          <table class="tb-table">
+            <thead><tr>
+              <th>Сотрудник / смена</th><th class="c">Оплата</th><th class="r">Ставка / оклад</th><th class="r">База</th>
+              <th class="r night">Ночные</th><th class="r warn">Сверх.</th><th class="r">Отпуск и б/л</th><th class="r">Премия</th>
+              <th class="r">Начислено</th><th class="r bad">Налог</th><th class="r ok">К выплате</th>
+            </tr></thead>
+            <tbody id="tb-pay-body"></tbody>
+          </table>
+        </div>
+        <div id="tb-hours-compare"></div>
+      </section>
+
+    </div>
+  </div>
+
+  <!-- ── Учёт брака ─────────────────────────────────────────── -->
+  <div class="card" id="defects-card" style="display:none;border-left-color:var(--danger)">
+    <div class="card-header" onclick="toggleCard('defects-body','defects-arrow')">
+      <span class="card-title">❌ Учёт Брака & Отбраковки</span>
+      <span class="collapse-arrow open" id="defects-arrow">▼</span>
+    </div>
+    <div class="card-body" id="defects-body">
+
+      <div class="scrap-card">
+        <div style="font-size:11px;font-weight:700;color:var(--danger);margin-bottom:8px">📊 Статистика брака за период</div>
+        <div class="scrap-stat-grid">
+          <div><div class="scrap-stat-val" id="scrap-total-parts">0 шт.</div><div class="scrap-stat-lbl">Всего брака</div></div>
+          <div><div class="scrap-stat-val" id="scrap-total-cost">0 ₴</div><div class="scrap-stat-lbl">Убыток (Грн)</div></div>
+          <div><div class="scrap-stat-val" id="scrap-rate-pct">0.0%</div><div class="scrap-stat-lbl">% От брака</div></div>
+        </div>
+        <div class="btn-row">
+          <button class="secondary-btn" style="margin:0;background:#3a1a1a;border-color:var(--danger);color:#f5a0a0" onclick="sendDefectsReportToTelegram()">
+            🚀 Отправить отчёт брака в TG
+          </button>
+          <button class="export-btn export-csv" style="padding:8px" onclick="exportDefectsCsv()">📥 CSV</button>
+        </div>
+      </div>
+
+      <div style="background:#141414;border:1px solid #282828;border-radius:10px;padding:12px;margin-bottom:12px">
+        <div style="font-size:11px;font-weight:700;color:var(--primary);margin-bottom:10px">➕ Зафиксировать случай брака</div>
+        <div class="input-row">
+          <div class="field-group">
+            <label class="field-label">Станок</label>
+            <select class="input" id="defect-machine-select" style="padding:8px"></select>
+          </div>
+          <div class="field-group">
+            <label class="field-label">Кол-во (шт.)</label>
+            <input class="input" id="defect-qty-input" type="number" value="1" min="1">
+          </div>
+        </div>
+        <div class="field-group">
+          <label class="field-label">Причина брака</label>
+          <select class="input" id="defect-reason-select">
+            <option value="Износ/поломка инструмента">Износ / поломка инструмента</option>
+            <option value="Ошибка ЧПУ / Программы">Ошибка ЧПУ / Программы</option>
+            <option value="Брак заготовки / сырья">Брак заготовки / сырья</option>
+            <option value="Ошибка оператора / Сож">Ошибка оператора / Сож</option>
+            <option value="Отклонение размеров / Геометрия">Отклонение размеров / Геометрия</option>
+            <option value="Другая причина">Другая причина</option>
+          </select>
+        </div>
+        <div class="input-row">
+          <div class="field-group">
+            <label class="field-label">Себестоимость ₴/шт</label>
+            <input class="input" id="defect-cost-input" type="number" value="50" placeholder="50">
+          </div>
+          <div class="field-group">
+            <label class="field-label">Потеря времени (мин)</label>
+            <input class="input" id="defect-time-input" type="number" value="15" placeholder="15">
+          </div>
+        </div>
+        <div class="field-group">
+          <label class="field-label">Детали / Комментарий</label>
+          <input class="input" id="defect-note-input" type="text" placeholder="Напр.: Слом сверла 5.5мм, задир на фаске">
+        </div>
+        <button class="btn btn-accent" style="width:100%" onclick="addDefectRecord()">📌 Зафиксировать брак</button>
+      </div>
+
+      <div style="font-size:11px;font-weight:700;color:#aaa;margin-bottom:8px">📋 Журнал отбраковки за смену:</div>
+      <div id="defects-list-container">
+        <div style="color:#8c8c8c;font-size:11px">Записи о браке отсутствуют</div>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- ── Аналитика & Отчёты ─────────────────────────────────── -->
+  <div class="card" id="stats-card" style="display:none;border-left-color:#4dabf7">
+    <div class="card-header" style="cursor:default">
+      <span class="card-title">📊 Отчёты для администрации</span>
+    </div>
+    <div class="card-body" id="stats-body">
+      <div id="rep-body"></div>
+    </div>
+  </div>
+
+  <!-- ── Настройки & Telegram ───────────────────────────────── -->
+  <div class="card" id="tg-card" style="display:none;border-left-color:#2a2a2a">
+    <div class="card-header" onclick="toggleCard('tg-body','tg-arrow')">
+      <span class="card-title">📱 Настройки & Telegram</span>
+      <div style="display:flex;align-items:center;gap:8px">
+        <span id="tg-status-badge" class="status-badge">НЕ НАСТРОЕН</span>
+        <span class="collapse-arrow" id="tg-arrow">▼</span>
+      </div>
+    </div>
+    <div class="card-body" id="tg-body">
+      <!-- ── Сервер (необязательно) ── -->
+      <div class="tg-section">
+        <div class="tg-section-title">🖥 Сервер (необязательно)</div>
+        <div class="hint" id="srv-status" style="margin-bottom:8px">Сервер не подключён: приложение работает автономно.</div>
+        <div class="field-group">
+          <label class="field-label" for="srv-url">Адрес сервера</label>
+          <input class="input" id="srv-url" type="url" autocomplete="off" placeholder="http://192.168.1.50:8080">
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="srv-key">Ключ доступа</label>
+          <input class="input" id="srv-key" type="password" autocomplete="off" placeholder="Ключ из консоли сервера">
+        </div>
+        <div class="btn-row">
+          <button class="btn btn-success" onclick="syncConnectUI()">🔌 Подключиться</button>
+          <button class="btn btn-muted" onclick="syncDisconnect()">Отключить</button>
+        </div>
+        <div class="field-hint" style="margin-top:8px">С сервером данные общие на всех устройствах, а отчёты смены, предупреждения о прутке и команды бота работают круглосуточно — один отправитель, без дублей.</div>
+      </div>
+
+      <!-- ── Google-таблица ── -->
+      <div class="tg-section">
+        <div class="tg-section-title">📗 Google-таблица цеха</div>
+        <div class="field-group">
+          <label class="field-label" for="gs-url">Адрес веб-приложения (Apps Script)</label>
+          <input class="input" id="gs-url" type="url" autocomplete="off" placeholder="https://script.google.com/macros/s/…/exec">
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="gs-secret">Секрет</label>
+          <input class="input" id="gs-secret" type="password" autocomplete="off" placeholder="Слово из настроек скрипта">
+        </div>
+        <div class="btn-row">
+          <button class="btn btn-success" onclick="saveSheetsSettings()">💾 Сохранить</button>
+          <button class="btn btn-accent" onclick="updateSheetsNow()">🔄 Обновить сейчас</button>
+        </div>
+      </div>
+
+      <!-- ── Это устройство ── -->
+      <div class="tg-section">
+        <div class="tg-section-title">📟 Это устройство</div>
+        <div class="field-group">
+          <label class="field-label" for="dev-name">Название устройства</label>
+          <input class="input" id="dev-name" maxlength="20" placeholder="Планшет цеха" onchange="saveDeviceName()">
+          <span class="field-hint">Без сервера отчёты уходят из каждого открытого приложения; название попадает в имя файла и подпись, чтобы отличать дубли. С сервером отправитель один.</span>
+        </div>
+      </div>
+
+      <!-- ── Подключение бота ── -->
+      <div class="tg-section">
+        <div class="tg-section-title">🔌 Подключение бота</div>
+        <div class="field-group">
+          <label class="field-label">Bot Token
+            <span class="tooltip-wrap"><span class="tooltip-icon">?</span>
+              <span class="tooltip-box">Создайте бота через @BotFather → скопируйте токен.</span>
+            </span>
+          </label>
+          <input class="input" id="tg-token" type="password" placeholder="123456:ABCdefGHI..."
+                 autocomplete="off" oninput="saveTgSettings()">
+        </div>
+        <div class="field-group">
+          <label class="field-label">Chat ID
+            <span class="tooltip-wrap"><span class="tooltip-icon">?</span>
+              <span class="tooltip-box">Ваш личный ID или ID группы. Узнать: @userinfobot</span>
+            </span>
+          </label>
+          <input class="input" id="tg-chat" type="text" placeholder="-1001234567890"
+                 autocomplete="off" oninput="saveTgSettings()">
+        </div>
+        <div class="btn-row" style="margin-top:4px">
+          <button class="btn btn-success" onclick="testTelegram()">📡 Тест связи</button>
+          <button class="btn btn-accent"  onclick="sendShiftStartMessage()">🟥 Начало смены</button>
+        </div>
+        <div class="field-hint" style="margin-top:8px">
+          Команды бота: <b>/status /pause /scrap /salary /id /help</b>
+        </div>
+      </div>
+
+      <!-- ── Параметры смены ── -->
+      <div class="tg-section">
+        <div class="tg-section-title">⏰ Параметры смены</div>
+        <div class="hint" style="margin-bottom:10px">Границы смен берутся из «Табель → ⚙️ Графики» (сейчас: день и ночь по графику смены 1). Начало и конец смены, итоги и CSV отправляются автоматически, пока приложение открыто.</div>
+        <div class="field-group">
+          <label class="field-label">Предупреждать об окончании партии за (мин)</label>
+          <input class="input" id="tg-warn" type="number" min="1" max="59" value="5">
+        </div>
+      </div>
+
+      <!-- ── Типы оповещений ── -->
+      <div class="tg-section">
+        <div class="tg-section-title">🔔 Типы оповещений</div>
+
+        <label class="tgn-row">
+          <div class="tgn-row-info">
+            <span class="tgn-row-icon">🟥</span>
+            <div>
+              <div class="tgn-row-label">Начало смены</div>
+              <div class="tgn-row-hint">Время старта, режим, кол-во станков, ставка</div>
+            </div>
+          </div>
+          <label class="toggle-switch">
+            <input type="checkbox" id="tgn-shift-start" checked>
+            <span class="toggle-slider"></span>
+          </label>
+        </label>
+
+        <label class="tgn-row">
+          <div class="tgn-row-info">
+            <span class="tgn-row-icon">🏁</span>
+            <div>
+              <div class="tgn-row-label">Завершение смены</div>
+              <div class="tgn-row-hint">Итоги дня, выработка, зарплата</div>
+            </div>
+          </div>
+          <label class="toggle-switch">
+            <input type="checkbox" id="tgn-shift-end" checked>
+            <span class="toggle-slider"></span>
+          </label>
+        </label>
+
+        <label class="tgn-row">
+          <div class="tgn-row-info">
+            <span class="tgn-row-icon">📎</span>
+            <div>
+              <div class="tgn-row-label">CSV в конце смены</div>
+              <div class="tgn-row-hint">Подробный отчёт файлом + итоги смены</div>
+            </div>
+          </div>
+          <label class="toggle-switch">
+            <input type="checkbox" id="tgn-shift-csv" checked>
+            <span class="toggle-slider"></span>
+          </label>
+        </label>
+
+        <label class="tgn-row">
+          <div class="tgn-row-info">
+            <span class="tgn-row-icon">🔩</span>
+            <div>
+              <div class="tgn-row-label">Пруток / заготовка</div>
+              <div class="tgn-row-hint">Предупреждение о замене заранее, с именем оператора</div>
+            </div>
+          </div>
+          <label class="toggle-switch">
+            <input type="checkbox" id="tgn-alert-stock" checked>
+            <span class="toggle-slider"></span>
+          </label>
+        </label>
+
+        <label class="tgn-row">
+          <div class="tgn-row-info">
+            <span class="tgn-row-icon">✅</span>
+            <div>
+              <div class="tgn-row-label">Завершение партии</div>
+              <div class="tgn-row-hint">Когда станок выполнил всё задание</div>
+            </div>
+          </div>
+          <label class="toggle-switch">
+            <input type="checkbox" id="tgn-alert-finish" checked>
+            <span class="toggle-slider"></span>
+          </label>
+        </label>
+
+        <label class="tgn-row">
+          <div class="tgn-row-info">
+            <span class="tgn-row-icon">⚠️</span>
+            <div>
+              <div class="tgn-row-label">Предупреждение об окончании</div>
+              <div class="tgn-row-hint">За N минут до финиша партии</div>
+            </div>
+          </div>
+          <label class="toggle-switch">
+            <input type="checkbox" id="tgn-alert-warn" checked>
+            <span class="toggle-slider"></span>
+          </label>
+        </label>
+
+        <label class="tgn-row">
+          <div class="tgn-row-info">
+            <span class="tgn-row-icon">⏸</span>
+            <div>
+              <div class="tgn-row-label">Пауза станка</div>
+              <div class="tgn-row-hint">При каждой постановке на паузу</div>
+            </div>
+          </div>
+          <label class="toggle-switch">
+            <input type="checkbox" id="tgn-alert-pause" checked>
+            <span class="toggle-slider"></span>
+          </label>
+        </label>
+
+        <label class="tgn-row">
+          <div class="tgn-row-info">
+            <span class="tgn-row-icon">🔴</span>
+            <div>
+              <div class="tgn-row-label">Фиксация брака</div>
+              <div class="tgn-row-hint">При добавлении записи о браке</div>
+            </div>
+          </div>
+          <label class="toggle-switch">
+            <input type="checkbox" id="tgn-alert-defect" checked>
+            <span class="toggle-slider"></span>
+          </label>
+        </label>
+
+        <label class="tgn-row">
+          <div class="tgn-row-info">
+            <span class="tgn-row-icon">💵</span>
+            <div>
+              <div class="tgn-row-label">Зарплатный отчёт</div>
+              <div class="tgn-row-hint">Расчётный листок по запросу</div>
+            </div>
+          </div>
+          <label class="toggle-switch">
+            <input type="checkbox" id="tgn-salary" checked>
+            <span class="toggle-slider"></span>
+          </label>
+        </label>
+
+        <!-- Автосводка -->
+        <label class="tgn-row">
+          <div class="tgn-row-info">
+            <span class="tgn-row-icon">🔄</span>
+            <div>
+              <div class="tgn-row-label">Авто-сводка статуса</div>
+              <div class="tgn-row-hint">Периодически отправлять состояние станков</div>
+            </div>
+          </div>
+          <label class="toggle-switch">
+            <input type="checkbox" id="tgn-status-auto" onchange="document.getElementById('auto-interval-row').style.display=this.checked?'flex':'none'">
+            <span class="toggle-slider"></span>
+          </label>
+        </label>
+        <div id="auto-interval-row" class="tgn-interval-row" style="display:none">
+          <label class="field-label" style="margin:0">Интервал (мин):</label>
+          <input class="input" id="tgn-status-int" type="number" min="5" max="480" value="60"
+                 style="width:90px;padding:6px 10px;font-size:13px">
+        </div>
+      </div>
+
+      <!-- ── Ручные отправки ── -->
+      <div class="tg-section">
+        <div class="tg-section-title">📤 Отправить вручную</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+          <button class="tg-send-btn" onclick="sendStatusReport()">📊 Сводка станков</button>
+          <button class="tg-send-btn" onclick="sendShiftReportToTelegram()">💵 Расчётный листок</button>
+          <button class="tg-send-btn" onclick="sendDefectsReportToTelegram()">🔴 Отчёт о браке</button>
+          <button class="tg-send-btn" onclick="sendShiftStartMessage()">🟥 Начало смены</button>
+        </div>
+      </div>
+
+      <!-- ── Сохранить настройки оповещений ── -->
+      <button class="btn btn-success" style="width:100%;margin-bottom:12px"
+              onclick="saveTgNotifSettings(); loadTgNotifUI()">
+        💾 Сохранить настройки оповещений
+      </button>
+
+      <!-- ── Бекап / Восстановление / Модули ── -->
+      <div class="tg-section">
+        <div class="tg-section-title">🗄 Данные и Модули</div>
+        <div class="btn-row">
+          <button class="btn btn-accent" onclick="backupToLocalStorage()">💾 Бекап</button>
+          <button class="btn btn-muted"  onclick="restoreFromLocalStorage()">📥 Восстановить</button>
+        </div>
+        <button class="secondary-btn" style="margin-top:8px" onclick="openModuleSettings()">
+          🧩 Настроить модули навигации
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Список станков ─────────────────────────────────────── -->
+  <div id="machines"></div>
+
+  <!-- ── Карта цеха ─────────────────────────────────────────── -->
+  <div class="card" id="floor-card" style="display:none;border-left-color:#51cf66">
+    <div class="card-header" style="cursor:default">
+      <span class="card-title">🗺️ Цех</span>
+    </div>
+    <div class="card-body">
+      <div id="floor-root"></div>
+    </div>
+  </div>
+
+  <!-- ── Журнал завершений ──────────────────────────────────── -->
+  <div class="card" id="history-card" style="display:none;border-left-color:#2a3a4a">
+
+    <!-- Заголовок -->
+    <div class="card-header" style="cursor:default">
+      <span class="card-title">📋 Журнал завершений</span>
+      <div class="export-row">
+        <button class="export-btn export-csv"  onclick="exportCsv()">CSV</button>
+        <button class="export-btn export-json" onclick="exportJson()">JSON</button>
+        <label class="export-btn export-json" style="cursor:pointer">⬆ Импорт<input type="file" accept=".json,application/json" hidden onchange="importJsonFile(this)"></label>
+      </div>
+    </div>
+
+    <div class="card-body" style="padding-bottom:8px">
+
+      <!-- Панель фильтров и сортировки -->
+      <div class="journal-toolbar">
+        <div class="journal-search-wrap">
+          <span class="journal-search-icon">🔍</span>
+          <input class="journal-search" id="journal-search" type="text"
+                 placeholder="Поиск по станку..."
+                 oninput="renderJournal()">
+        </div>
+        <select class="journal-select" id="journal-sort" onchange="renderJournal()">
+          <option value="date-desc">Дата ↓</option>
+          <option value="date-asc">Дата ↑</option>
+          <option value="qty-desc">Кол-во ↓</option>
+          <option value="qty-asc">Кол-во ↑</option>
+          <option value="dur-desc">Время ↓</option>
+          <option value="dur-asc">Время ↑</option>
+        </select>
+        <select class="journal-select" id="journal-filter-machine" onchange="renderJournal()">
+          <option value="">Все станки</option>
+        </select>
+      </div>
+
+      <!-- Строка действий (выделить/удалить) -->
+      <div class="journal-actions-bar">
+        <label class="journal-check-all-wrap">
+          <input type="checkbox" id="journal-check-all" onchange="toggleAllJournal(this.checked)">
+          <span style="font-size:10px;color:#888">Выбрать всё</span>
+        </label>
+        <div style="display:flex;gap:6px">
+          <span id="journal-selected-count" style="font-size:10px;color:#8c8c8c;align-self:center"></span>
+          <button class="journal-action-btn danger" id="journal-delete-btn"
+                  onclick="deleteSelectedJournal()" style="display:none">🗑 Удалить</button>
+        </div>
+      </div>
+
+      <!-- Список с прокруткой -->
+      <div class="journal-scroll-area" id="journal-list">
+        <div class="journal-empty">История пока пуста</div>
+      </div>
+
+      <!-- Подвал: кол-во записей -->
+      <div class="journal-footer">
+        <span id="journal-count-label">0 записей</span>
+      </div>
+
+    </div>
+  </div>
+
+  <div class="version">CNC Plus WPA v1.0.6 — Ukraine UAH</div>
+</div>
+
+<!-- ── FAB: добавить станок ──────────────────────────────────── -->
+<button class="fab" onclick="addMachine()" title="Добавить станок">+</button>
+
+<!-- ── Уведомление ───────────────────────────────────────────── -->
+<div id="notif" style="display:none" class="notif"></div>
+
+<!-- ── Модуль: Настройки модулей ─────────────────────────────── -->
+<div class="module-settings-modal" id="module-settings-modal">
+  <div class="module-settings-body">
+    <div class="module-settings-title">
+      🧩 Модули навигации
+      <button onclick="closeModuleSettings()" style="background:none;border:none;color:#8c8c8c;cursor:pointer;font-size:18px;line-height:1">✕</button>
+    </div>
+    <div id="module-settings-list"></div>
+    <p class="module-settings-hint">
+      Изменения применяются мгновенно и сохраняются между сессиями.
+      Вкладка «Станки» всегда активна.
+    </p>
+  </div>
+</div>
+
+<!-- ── Модуль: Калькулятор ────────────────────────────────────── -->
+<div class="modal-overlay" id="calc-modal">
+  <div class="modal-body">
+    <div class="calc-display" id="calc-display">0</div>
+    <div class="calc-grid">
+      <button class="calc-key" onclick="calcInput('7')">7</button>
+      <button class="calc-key" onclick="calcInput('8')">8</button>
+      <button class="calc-key" onclick="calcInput('9')">9</button>
+      <button class="calc-key op" onclick="calcInput('/')">÷</button>
+      <button class="calc-key" onclick="calcInput('4')">4</button>
+      <button class="calc-key" onclick="calcInput('5')">5</button>
+      <button class="calc-key" onclick="calcInput('6')">6</button>
+      <button class="calc-key op" onclick="calcInput('*')">×</button>
+      <button class="calc-key" onclick="calcInput('1')">1</button>
+      <button class="calc-key" onclick="calcInput('2')">2</button>
+      <button class="calc-key" onclick="calcInput('3')">3</button>
+      <button class="calc-key op" onclick="calcInput('-')">−</button>
+      <button class="calc-key" onclick="calcInput('0')">0</button>
+      <button class="calc-key" onclick="calcInput('.')">.</button>
+      <button class="calc-key op" onclick="calcInput('%')">%</button>
+      <button class="calc-key op" onclick="calcInput('+')">+</button>
+      <button class="calc-key eq" onclick="calcEval()" style="grid-column:span 4">=</button>
+    </div>
+    <div class="modal-actions" style="display:flex;gap:6px">
+      <button class="btn btn-muted"    onclick="calcClear()">C</button>
+      <button class="btn btn-accent"   onclick="calcBackspace()">⌫</button>
+      <button class="btn btn-success"  onclick="calcInsert()">Вставить</button>
+      <button class="btn" style="background:#1f0f0f;color:var(--danger);flex:none;width:40px" onclick="closeCalc()">✕</button>
+    </div>
+  </div>
+</div>
+
+<!-- ── Модуль: Пауза ──────────────────────────────────────────── -->
+<div class="pause-modal" id="pause-modal">
+  <div class="pause-body">
+    <div class="pause-title">⏸ Причина паузы</div>
+    <div class="reason-list" id="reason-list">
+      <button class="reason-btn" onclick="selectReason(this,'Плановая переналадка')">Плановая переналадка</button>
+      <button class="reason-btn" onclick="selectReason(this,'Замена инструмента')">Замена инструмента</button>
+      <button class="reason-btn" onclick="selectReason(this,'Контрольное измерение')">Контрольное измерение</button>
+      <button class="reason-btn" onclick="selectReason(this,'Замена заготовки/прутка')">Замена заготовки/прутка</button>
+      <button class="reason-btn" onclick="selectReason(this,'Технический сбой')">Технический сбой</button>
+      <button class="reason-btn" onclick="selectReason(this,'Перерыв оператора')">Перерыв оператора</button>
+      <button class="reason-btn" onclick="selectReason(this,'Ожидание мастера/ОТК')">Ожидание мастера/ОТК</button>
+    </div>
+    <input class="input" style="margin-bottom:12px" id="pause-custom" type="text" placeholder="Своя причина...">
+    <div class="btn-row">
+      <button class="btn btn-accent" onclick="confirmPause()">⏸ Поставить на паузу</button>
+      <button class="btn btn-muted" style="flex:none;width:44px" onclick="cancelPause()">✕</button>
+    </div>
+  </div>
+</div>
+
+<!-- ── Модуль: Быстрая фиксация брака ───────────────────────── -->
+<div class="pause-modal" id="quick-defect-modal">
+  <div class="pause-body">
+    <div class="pause-title">❌ Фиксация брака: <span id="qd-machine-name" style="color:var(--text)">—</span></div>
+    <div class="input-row">
+      <div class="field-group">
+        <label class="field-label">Кол-во (шт.)</label>
+        <input class="input" id="qd-qty" type="number" value="1" min="1">
+      </div>
+      <div class="field-group">
+        <label class="field-label">Себестоимость (₴)</label>
+        <input class="input" id="qd-cost" type="number" value="50">
+      </div>
+    </div>
+    <div class="field-group">
+      <label class="field-label">Причина</label>
+      <select class="input" id="qd-reason">
+        <option value="Износ/поломка инструмента">Износ / поломка инструмента</option>
+        <option value="Ошибка ЧПУ / Программы">Ошибка ЧПУ / Программы</option>
+        <option value="Брак заготовки / сырья">Брак заготовки / сырья</option>
+        <option value="Ошибка оператора / Сож">Ошибка оператора / Сож</option>
+        <option value="Отклонение размеров / Геометрия">Отклонение размеров / Геометрия</option>
+        <option value="Другая причина">Другая причина</option>
+      </select>
+    </div>
+    <div class="field-group">
+      <label class="field-label">Комментарий</label>
+      <input class="input" id="qd-note" type="text" placeholder="Напр.: слом сверла 5.5мм">
+    </div>
+    <div class="btn-row">
+      <button class="btn btn-accent" onclick="confirmQuickDefect()">📌 Зафиксировать</button>
+      <button class="btn btn-muted" style="flex:none;width:44px" onclick="closeQuickDefectModal()">✕</button>
+    </div>
+  </div>
+</div>
+
+<!-- ── Экран входа ───────────────────────────────────────────── -->
+<div id="login-screen" style="display:none" class="login-screen">
+  <div class="login-box">
+    <div class="login-logo">
+      <div style="font-family:'Unbounded',sans-serif;font-size:20px;font-weight:900;color:#4dabf7">CNC Plus WPA</div>
+      <div style="font-size:10px;color:#8c8c8c;margin-top:4px">Система мониторинга ЧПУ</div>
+    </div>
+
+    <div style="font-size:11px;font-weight:700;color:#888;margin-bottom:8px">Выберите профиль:</div>
+    <div id="login-user-list" class="login-user-list"></div>
+
+    <div style="font-size:11px;font-weight:700;color:#888;margin:12px 0 6px">Введите PIN:</div>
+    <div class="login-pin-wrap">
+      <input id="login-pin-input" class="login-pin-input" type="password"
+             inputmode="numeric" maxlength="8" placeholder="••••"
+             onkeydown="if(event.key==='Enter') submitLogin()">
+      <button class="login-submit-btn" onclick="submitLogin()">→</button>
+    </div>
+    <div id="login-error" style="font-size:11px;color:var(--danger);min-height:18px;margin-top:6px;text-align:center"></div>
+
+    <!-- PIN-pad -->
+    <div class="pin-pad">
+      <button class="pin-key" onclick="pinPadInput('1')">1</button>
+      <button class="pin-key" onclick="pinPadInput('2')">2</button>
+      <button class="pin-key" onclick="pinPadInput('3')">3</button>
+      <button class="pin-key" onclick="pinPadInput('4')">4</button>
+      <button class="pin-key" onclick="pinPadInput('5')">5</button>
+      <button class="pin-key" onclick="pinPadInput('6')">6</button>
+      <button class="pin-key" onclick="pinPadInput('7')">7</button>
+      <button class="pin-key" onclick="pinPadInput('8')">8</button>
+      <button class="pin-key" onclick="pinPadInput('9')">9</button>
+      <button class="pin-key pin-key-empty" disabled></button>
+      <button class="pin-key" onclick="pinPadInput('0')">0</button>
+      <button class="pin-key" onclick="pinPadBackspace()">⌫</button>
+    </div>
+  </div>
+</div>
+
+<!-- ── Табель: ячейка дня ────────────────────────────────────── -->
+<div class="module-settings-modal tb-modal" id="tb-cell-modal">
+  <div class="module-settings-body" style="max-width:400px">
+    <div class="module-settings-title">
+      <span id="tb-cell-title">Сотрудник</span>
+      <button class="tb-x" onclick="tbCloseModal('tb-cell-modal')" aria-label="Закрыть">✕</button>
+    </div>
+    <div class="tb-modal-sub" id="tb-cell-date"></div>
+    <label class="field-label">Статус дня / тип смены</label>
+    <div class="tb-presets">
+      <button type="button" data-c="Д" onclick="tbPreset('Д',12,'08:00-20:00')">День 12ч</button>
+      <button type="button" data-c="Н" onclick="tbPreset('Н',12,'20:00-08:00')">Ночь 12ч</button>
+      <button type="button" data-c="Д" data-adm="1" onclick="tbPreset('Д',8,'08:00-17:00')">Админ 8ч</button>
+      <button type="button" data-c="В" onclick="tbPreset('В',0,'')">Выходной</button>
+      <button type="button" data-c="О" onclick="tbPreset('О',0,'')">Отпуск</button>
+      <button type="button" data-c="Б" onclick="tbPreset('Б',0,'')">Больничный</button>
+      <button type="button" data-c="П" onclick="tbPreset('П',0,'')">Прогул</button>
+      <button type="button" onclick="tbPreset('',0,'')">Очистить</button>
+    </div>
+    <div class="tb-form3">
+      <div class="field-group"><label class="field-label" for="tb-cell-code">Код</label><input class="input" id="tb-cell-code" maxlength="2" placeholder="Д, Н, В…" style="text-transform:uppercase"></div>
+      <div class="field-group"><label class="field-label" for="tb-cell-hours">Часов</label><input class="input" id="tb-cell-hours" type="number" min="0" max="24" step="0.5"></div>
+      <div class="field-group"><label class="field-label" for="tb-cell-time">Время</label><input class="input" id="tb-cell-time" placeholder="08:00-20:00"></div>
+    </div>
+    <div class="field-group"><label class="field-label" for="tb-cell-machine">Станок / участок</label><select class="input" id="tb-cell-machine"></select></div>
+    <div class="btn-row">
+      <button class="btn btn-success" onclick="tbSaveCell()">💾 Сохранить</button>
+      <button class="btn btn-muted" onclick="tbCloseModal('tb-cell-modal')">Отмена</button>
+    </div>
+  </div>
+</div>
+
+<!-- ── Табель: сотрудник ─────────────────────────────────────── -->
+<div class="module-settings-modal tb-modal" id="tb-emp-modal">
+  <div class="module-settings-body" style="max-width:440px">
+    <div class="module-settings-title">
+      <span id="tb-emp-title">Сотрудник</span>
+      <button class="tb-x" onclick="tbCloseModal('tb-emp-modal')" aria-label="Закрыть">✕</button>
+    </div>
+    <div class="field-group"><label class="field-label" for="tb-emp-name">ФИО</label><input class="input" id="tb-emp-name" placeholder="Смирнов А.В."></div>
+    <div class="rate-grid">
+      <div class="field-group"><label class="field-label" for="tb-emp-role">Должность</label><input class="input" id="tb-emp-role" placeholder="Оператор ЧПУ"></div>
+      <div class="field-group"><label class="field-label" for="tb-emp-shift">Смена</label>
+        <select class="input" id="tb-emp-shift"><option value="1">Смена 1</option><option value="2">Смена 2</option><option value="3">Смена 3</option><option value="4">Смена 4</option><option value="5">Смена 5 (Админ 5/2)</option></select></div>
+    </div>
+    <div class="rate-grid">
+      <div class="field-group"><label class="field-label" for="tb-emp-tab">Табельный номер</label><input class="input" id="tb-emp-tab"></div>
+      <div class="field-group"><label class="field-label" for="tb-emp-pay">Оплата</label>
+        <select class="input" id="tb-emp-pay"><option value="hourly">Почасовая (₴/ч)</option><option value="salary">Оклад (₴/мес)</option></select></div>
+    </div>
+    <div class="rate-grid">
+      <div class="field-group"><label class="field-label" for="tb-emp-rate">Ставка или оклад, ₴</label><input class="input" id="tb-emp-rate" type="number" min="0"></div>
+      <div class="field-group"><label class="field-label" for="tb-emp-bonus">Премия в месяц, ₴</label><input class="input" id="tb-emp-bonus" type="number" min="0"></div>
+    </div>
+    <div class="field-group"><label class="field-label" for="tb-emp-tgid">Telegram ID (для личных уведомлений о прутке)</label>
+      <input class="input" id="tb-emp-tgid" inputmode="numeric" placeholder="Например 123456789">
+      <span class="field-hint">Сотрудник пишет боту /id — бот отвечает числом. Если поле пустое, предупреждения идут в общий чат.</span></div>
+    <div id="tb-emp-access-wrap" class="tb-access-box">
+      <div class="field-group"><label class="field-label" for="tb-emp-access">Доступ в приложение</label>
+        <select class="input" id="tb-emp-access" onchange="tbToggleAccessPin()">
+          <option value="">Без доступа (только табель)</option>
+          <option value="admin">👑 Администратор — полный доступ</option>
+          <option value="operator">⚙️ Оператор — станки, брак, журнал</option>
+          <option value="accountant">💰 Бухгалтер — табель, отчёты, ЗП</option>
+          <option value="viewer">👁 Наблюдатель — только просмотр</option>
+        </select></div>
+      <div class="field-group" id="tb-emp-pin-wrap" style="margin-bottom:0"><label class="field-label" for="tb-emp-pin">PIN для входа (4–8 цифр)</label>
+        <input class="input" id="tb-emp-pin" type="password" inputmode="numeric" maxlength="8" autocomplete="new-password"></div>
+    </div>
+    <div class="btn-row" style="margin-top:12px">
+      <button class="btn btn-success" onclick="tbSaveEmployee()">💾 Сохранить</button>
+      <button class="btn btn-muted" onclick="tbCloseModal('tb-emp-modal')">Отмена</button>
+    </div>
+    <button class="tb-danger" id="tb-emp-delete" onclick="tbDeleteEmployee()">🗑 Удалить сотрудника</button>
+  </div>
+</div>
+
+<!-- ── Табель: графики 4 смен ────────────────────────────────── -->
+<div class="module-settings-modal tb-modal" id="tb-tpl-modal" style="align-items:flex-start;padding-top:20px">
+  <div class="module-settings-body" style="max-width:560px;max-height:90vh;overflow-y:auto">
+    <div class="module-settings-title">
+      <span>⚙️ Графики смен</span>
+      <button class="tb-x" onclick="tbCloseModal('tb-tpl-modal')" aria-label="Закрыть">✕</button>
+    </div>
+    <div class="field-group">
+      <label class="field-label" for="tb-tpl-anchor">Дата начала цикла (от неё считается «день — ночь — отдых»)</label>
+      <input class="input" id="tb-tpl-anchor" type="date">
+      <span class="field-hint">Цикл идёт непрерывно, в том числе через границу месяцев.</span>
+    </div>
+    <div id="tb-tpl-list"></div>
+    <div class="btn-row" style="margin-top:12px">
+      <button class="btn btn-success" onclick="tbSaveTemplates()">💾 Сохранить и применить</button>
+      <button class="btn btn-muted" onclick="tbResetTemplates()">Сбросить</button>
+    </div>
+  </div>
+</div>
+
+<!-- ── Табель: доступ в приложение (учётные записи) ──────────── -->
+<div class="module-settings-modal tb-modal" id="tb-access-modal" style="align-items:flex-start;padding-top:20px">
+  <div class="module-settings-body" style="max-width:520px;max-height:90vh;overflow-y:auto">
+    <div class="module-settings-title">
+      <span>🔑 Доступ в приложение</span>
+      <button class="tb-x" onclick="tbCloseModal('tb-access-modal')" aria-label="Закрыть">✕</button>
+    </div>
+    <p class="module-settings-hint" style="margin-bottom:10px">Новые учётные записи создаются в карточке сотрудника. Здесь можно сменить роль и PIN или закрыть доступ.</p>
+    <div id="tb-access-list"></div>
+    <details class="tb-roles"><summary>Права ролей</summary><div id="roles-matrix" class="roles-matrix"></div></details>
+    <div class="btn-row" style="margin-top:12px">
+      <button class="btn btn-success" onclick="tbSaveAccess()">💾 Сохранить</button>
+      <button class="btn btn-muted" onclick="tbCloseModal('tb-access-modal')">Закрыть</button>
+    </div>
+  </div>
+</div>
+
+<!-- ── JS: порядок загрузки важен ─────────────────────────────── -->
+<script src="js/state.js"></script>
+<script src="js/auth.js"></script>
+<script src="js/machines.js"></script>
+<script src="js/tabel.js"></script>
+<script src="js/defects.js"></script>
+<script src="js/telegram.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/events.js"></script>
+<script src="js/stock.js"></script>
+<script src="js/reports.js"></script>
+<script src="js/floor.js"></script>
+<script src="js/sync.js"></script>
+<script src="js/app.js"></script>
+<script>
+  // Офлайн-режим: service worker работает только по http(s) (не из file://)
+  if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
+    window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+  }
+</script>
+</body>
+</html>

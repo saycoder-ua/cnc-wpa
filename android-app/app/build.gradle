@@ -1,0 +1,28 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'ua.cncplus.wpa'
+    compileSdk 36
+
+    defaultConfig {
+        applicationId 'ua.cncplus.wpa'
+        minSdk 24
+        targetSdk 36
+        versionCode 6
+        versionName '1.0.6'
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
